@@ -1,0 +1,48 @@
+<%- include('_head', {title: 'Your trips', width: 'wide'}) %>
+<div class="pagehead">
+  <h1>Your trips</h1>
+  <a class="btn" href="/groups/new">New group</a>
+</div>
+
+<div class="home-layout">
+  <div>
+    <% if (!groups.length) { %>
+      <section class="empty">
+        <h2>No trips yet</h2>
+        <p>Create a group for your next trip, then share its join link so friends can add places. Got a join code from a friend? Paste it in the box.</p>
+      </section>
+    <% } %>
+
+    <ul class="trips">
+    <% groups.forEach(g => { %>
+      <li<%- g.status === 'ongoing' ? ' class="is-now"' : '' %>>
+        <a class="trip s-<%= g.status %> <%= theme(g) %>" href="/groups/<%= g.id %>">
+          <span class="trip-band">
+            <span class="trip-name"><%= g.name %></span>
+            <span class="status s-<%= g.status %>"><%= STATUS_LABEL[g.status] %></span>
+          </span>
+          <span class="trip-body">
+            <span class="trip-meta"><%= g.country %>, <%= fmtRange(g) %></span>
+            <% if (g.cities.length) { %>
+            <ol class="mini" aria-label="Route">
+              <% g.cities.slice(0, 4).forEach((c, i) => { %><li class="c<%= i % 8 %>"><%= c %></li><% }) %>
+              <% if (g.cities.length > 4) { %><li class="c<%= 4 %>">+<%= g.cities.length - 4 %> more</li><% } %>
+            </ol>
+            <% } %>
+            <span class="trip-meta"><%= g.place_count %> <%= g.place_count === 1 ? 'place' : 'places' %> from <%= g.member_count %> <%= g.member_count === 1 ? 'person' : 'people' %></span>
+          </span>
+        </a>
+      </li>
+    <% }) %>
+    </ul>
+  </div>
+
+  <form method="get" action="/join" class="joinbox">
+    <label for="code">Join a group with a code</label>
+    <div class="joinrow">
+      <input id="code" name="code" placeholder="8-character code" autocomplete="off" maxlength="20" required>
+      <button class="btn ghost">Find group</button>
+    </div>
+  </form>
+</div>
+<%- include('_foot') %>

@@ -1,0 +1,102 @@
+<%- include('_head', {title: title, width: 'mid'}) %>
+<header class="pagehead">
+  <div>
+    <% if (ctx) { %><p class="crumb"><a href="/groups/<%= ctx.g.id %>"><%= ctx.g.name %></a></p><% } else { %><p class="crumb"><a href="/">Your trips</a></p><% } %>
+    <h1><%= title %></h1>
+  </div>
+</header>
+<% if (typeof msg !== 'undefined' && msg) { %><p class="alert ok" role="status"><%= msg %></p><% } %>
+
+<form method="post" action="<%= action %>" class="form cols panel">
+  <label>Group name <input name="name" value="<%= f.name || '' %>" required maxlength="80" placeholder="Japan, April 2027"></label>
+  <label>Country <input name="country" value="<%= f.country || '' %>" required maxlength="60" placeholder="Japan"></label>
+  <label class="span2">Cities, one per line in route order
+    <textarea name="cities" rows="5" placeholder="Tokyo&#10;Kyoto&#10;Osaka"><%= (f.cities || []).join('\n') %></textarea>
+    <span class="hint">Each city becomes a stop on the group page. Removing a city never deletes places: they move to Other.</span>
+  </label>
+  <div class="row">
+    <label>Start date <input type="date" name="start_date" value="<%= f.start_date || '' %>"></label>
+    <label>End date <input type="date" name="end_date" value="<%= f.end_date || '' %>"></label>
+  </div>
+  <label class="span2">Description <textarea name="description" rows="3" maxlength="500" placeholder="Optional"><%= f.description || '' %></textarea></label>
+  <fieldset class="swatches">
+    <legend>Group colour<% if (typeof f.color === 'undefined') { %> (picked from the name if you skip this)<% } %></legend>
+    <% SWATCH_NAMES.forEach((n, i) => { %>
+      <label class="swatch theme-<%= i %>"><input type="radio" name="color" value="<%= i %>" <%= f.color === i ? 'checked' : '' %>><span class="dot"></span><span class="vh"><%= n %></span></label>
+    <% }) %>
+  </fieldset>
+  <div class="row">
+    <button class="btn"><%= ctx ? 'Save changes' : 'Create group' %></button>
+    <a class="btn ghost" href="<%= ctx ? '/groups/' + ctx.g.id : '/' %>">Cancel</a>
+  </div>
+</form>
+
+<% if (ctx) { %>
+<% if (f.cities && f.cities.length > 1) { %>
+<section class="panel" id="route-order">
+  <h2>Route order</h2>
+  <p class="hint">Move a city earlier or later. This is the order of the stops on the group page.</p>
+  <ol class="orderlist">
+  <% f.cities.forEach((c, i) => { %>
+    <li>
+      <span class="mname"><%= c %></span>
+      <form method="post" action="/groups/<%= ctx.g.id %>/cities/move" class="inline">
+        <input type="hidden" name="index" value="<%= i %>">
+        <button class="btn small ghost" name="dir" value="up" <%= i === 0 ? 'disabled' : '' %> aria-label="Move <%= c %> earlier">Earlier</button>
+        <button class="btn small ghost" name="dir" value="down" <%= i === f.cities.length - 1 ? 'disabled' : '' %> aria-label="Move <%= c %> later">Later</button>
+      </form>
+    </li>
+  <% }) %>
+  </ol>
+</section>
+<% } %>
+<section class="panel">
+  <h2>Invite link</h2>
+  <p class="hint">Friends sign in (or sign up with the site invite code), then open this link.</p>
+  <input readonly value="<%= joinUrl %>" aria-label="Join link" class="selectall">
+  <p class="code">Code <strong><%= ctx.g.join_code %></strong></p>
+  <div class="row">
+    <button type="button" class="btn small ghost" data-copy="<%= joinUrl %>">Copy link</button>
+    <form method="post" action="/groups/<%= ctx.g.id %>/regenerate" data-confirm="Create a new join link? The old link and code will stop working." class="inline">
+      <button class="btn small ghost">Create a new link</button>
+    </form>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Members (<%= members.length %>)</h2>
+  <ul class="memberlist">
+  <% members.forEach(m => { %>
+    <li>
+      <span class="av <%= hue(m.id) %>" aria-hidden="true"><%= initials(m.username) %></span>
+      <span class="mname"><%= m.username %><% if (m.id === ctx.g.owner_id) { %> <span class="tag">Owner</span><% } %></span>
+      <% if (m.id !== ctx.g.owner_id) { %>
+      <form method="post" action="/groups/<%= ctx.g.id %>/members/<%= m.id %>/remove" data-confirm="Remove <%= m.username %> from this group? Their places stay." class="inline">
+        <button class="btn small ghost">Remove</button>
+      </form>
+      <% } %>
+    </li>
+  <% }) %>
+  </ul>
+  <% if (members.length > 1) { %>
+  <form method="post" action="/groups/<%= ctx.g.id %>/transfer" class="form" data-confirm="Transfer ownership of this group?">
+    <label>Transfer ownership to
+      <select name="user_id" required>
+        <% members.filter(m => m.id !== ctx.g.owner_id).forEach(m => { %><option value="<%= m.id %>"><%= m.username %></option><% }) %>
+      </select>
+    </label>
+    <button class="btn small ghost">Transfer ownership</button>
+  </form>
+  <% } %>
+</section>
+
+<section class="panel danger-zone">
+  <h2>Delete this group</h2>
+  <p class="hint">This deletes the group and all of its places for everyone. Type the group name to confirm.</p>
+  <form method="post" action="/groups/<%= ctx.g.id %>/delete" class="form">
+    <input name="confirm_name" placeholder="<%= ctx.g.name %>" autocomplete="off" aria-label="Type the group name to confirm" required>
+    <button class="btn danger">Delete group</button>
+  </form>
+</section>
+<% } %>
+<%- include('_foot') %>

@@ -1,0 +1,33 @@
+<%- include('_head', {title: 'Admin'}) %>
+<header class="pagehead"><h1>Admin</h1></header>
+<% if (msg) { %><p class="alert ok" role="status"><%= msg %></p><% } %>
+
+<form method="post" action="/admin/invite" class="form panel">
+  <label>Site invite code <input name="invite" value="<%= invite %>" required minlength="4" maxlength="60"><span class="hint">New people need this to create an account.</span></label>
+  <button class="btn small">Update invite code</button>
+</form>
+
+<h2>All groups (<%= groups.length %>)</h2>
+<% if (!groups.length) { %><p class="quiet">No groups yet.</p><% } %>
+<ul class="adminlist">
+<% groups.forEach(g => { %>
+  <li><a href="/groups/<%= g.id %>"><strong><%= g.name %></strong></a>, <%= g.country %>. Owner <%= g.owner %>, <%= g.members %> members, <%= g.places %> places.</li>
+<% }) %>
+</ul>
+
+<h2>People (<%= users.length %>)</h2>
+<% users.forEach(u => { %>
+<div class="panel person">
+  <p><strong><%= u.username %></strong> <%= u.is_admin ? '(admin)' : '' %> in <%= u.groups %> <%= u.groups === 1 ? 'group' : 'groups' %></p>
+  <form method="post" action="/admin/users/<%= u.id %>/reset" class="row">
+    <input name="password" type="text" placeholder="New password" minlength="8" required autocomplete="off" aria-label="New password for <%= u.username %>">
+    <button class="btn small ghost">Reset password</button>
+  </form>
+  <% if (u.id !== user.id) { %>
+  <form method="post" action="/admin/users/<%= u.id %>/delete" data-confirm="Remove <%= u.username %>? Their places stay, and groups they own move to you.">
+    <button class="btn small danger">Remove person</button>
+  </form>
+  <% } %>
+</div>
+<% }) %>
+<%- include('_foot') %>

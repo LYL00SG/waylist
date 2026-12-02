@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title><%= typeof title !== 'undefined' && title ? title + ' | ' : '' %>Waylist</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="<%= typeof width !== 'undefined' ? 'is-' + width : '' %>">
+<header class="top">
+  <a class="brand" href="/" aria-label="Waylist home">
+    <svg class="mark" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true"><path d="M4 22h8a4 4 0 0 0 4-4v-8a4 4 0 0 1 4-4h4" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="4" cy="22" r="3" fill="var(--bg)" stroke="currentColor" stroke-width="2.5"/><circle cx="24" cy="6" r="3" fill="var(--bg)" stroke="currentColor" stroke-width="2.5"/></svg>
+    <span>Waylist</span>
+  </a>
+  <% if (user) { %>
+  <nav class="usernav" aria-label="Account">
+    <% if (user.is_admin) { %><a href="/admin">Admin</a><% } %>
+    <span class="av <%= hue(user.id) %>" aria-hidden="true"><%= initials(user.username) %></span>
+    <form method="post" action="/logout" class="inline"><button class="link" title="Log out of <%= user.username %>">Log out <span class="vh"><%= user.username %></span></button></form>
+  </nav>
+  <% } %>
+</header>
+<main>
+<% if (error) { %><p class="alert" role="alert"><%= error %></p><% } %>

@@ -1,0 +1,13 @@
+<%- include('_head', {title: 'Create account'}) %>
+<section class="authwrap">
+<h1>Create account</h1>
+<form method="post" action="/register" class="form panel">
+  <input type="hidden" name="next" value="<%= next %>">
+  <label>Site invite code <input name="invite" required autocomplete="off"><span class="hint">Ask whoever runs this site. It is different from a group join code.</span></label>
+  <label>Username <input name="username" value="<%= form.username || '' %>" required minlength="3" maxlength="30" autocomplete="username"></label>
+  <label>Password <input name="password" type="password" required minlength="8" autocomplete="new-password"><span class="hint">At least 8 characters.</span></label>
+  <button class="btn">Create account</button>
+</form>
+<p>Already have an account? <a href="/login<%= next && next !== '/' ? '?next=' + encodeURIComponent(next) : '' %>">Log in</a></p>
+</section>
+<%- include('_foot') %>

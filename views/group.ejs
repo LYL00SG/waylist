@@ -1,0 +1,143 @@
+<%- include('_head', {title: g.name, width: 'wide'}) %>
+<div class="group-layout <%= theme(g) %>">
+<aside class="side">
+  <header class="grouphead band">
+    <p class="crumb"><a href="/">Your trips</a></p>
+    <div class="titlerow">
+      <h1><%= g.name %></h1>
+      <span class="status s-<%= status %>"><%= STATUS_LABEL[status] %></span>
+    </div>
+    <p class="sub"><%= g.country %>, <%= fmtRange(g) %></p>
+    <% if (g.description) { %><p class="desc"><%= g.description %></p><% } %>
+  </header>
+
+  <div class="side-body">
+    <div class="people">
+      <ul class="avatars" aria-label="Members">
+        <% members.forEach(m => { %><li><span class="av <%= hue(m.id) %>" title="<%= m.username %><%= m.id === g.owner_id ? ' (owner)' : '' %>"><%= initials(m.username) %></span><span class="vh"><%= m.username %></span></li><% }) %>
+      </ul>
+      <span class="count"><%= total.all ? total.visited + ' of ' + total.all + ' visited' : 'No places yet' %></span>
+    </div>
+
+    <div class="actions">
+      <% if (ctx.isMember) { %><a class="btn accent desk-only" href="/groups/<%= g.id %>/places/new">Add a place</a><% } %>
+      <details class="invite" id="invite">
+        <summary class="btn small ghost">Invite friends</summary>
+        <div class="invitebox">
+          <p>Anyone with a Waylist account can join with this link or code.</p>
+          <input readonly value="<%= joinUrl %>" aria-label="Join link" class="selectall">
+          <p class="code">Code <strong><%= g.join_code %></strong></p>
+          <button type="button" class="btn small ghost" data-copy="<%= joinUrl %>">Copy link</button>
+        </div>
+      </details>
+      <% if (ctx.isOwner) { %><a class="btn small ghost" href="/groups/<%= g.id %>/settings">Settings</a><% } %>
+    </div>
+
+    <details class="filters" id="filters"<%- filtering ? ' open' : '' %>>
+    <summary class="chip">Filter and search<% if (filtering) { %> (on)<% } %></summary>
+    <form method="get" class="find" role="search">
+      <% ['priority','type','status','by'].forEach(k => { if (filters[k]) { %><input type="hidden" name="<%= k %>" value="<%= filters[k] %>"><% } }) %>
+      <input type="search" name="q" value="<%= filters.q %>" placeholder="Search names, notes, addresses" aria-label="Search places">
+      <button class="btn small">Search</button>
+    </form>
+
+    <nav class="chips" aria-label="Filter places">
+      <% Object.entries(PRIORITIES).forEach(([k, label]) => { %>
+        <a class="chip" href="<%= chipUrl('priority', k) %>" <%- filters.priority === k ? 'aria-current="true"' : '' %>><i class="shape shape-<%= k %>"></i><%= label %></a>
+      <% }) %>
+      <a class="chip" href="<%= chipUrl('type', 'place') %>" <%- filters.type === 'place' ? 'aria-current="true"' : '' %>>Sights</a>
+      <a class="chip" href="<%= chipUrl('type', 'restaurant') %>" <%- filters.type === 'restaurant' ? 'aria-current="true"' : '' %>>Restaurants</a>
+      <a class="chip" href="<%= chipUrl('status', 'want') %>" <%- filters.status === 'want' ? 'aria-current="true"' : '' %>>Not visited</a>
+      <a class="chip" href="<%= chipUrl('status', 'visited') %>" <%- filters.status === 'visited' ? 'aria-current="true"' : '' %>>Visited</a>
+      <% if (members.length > 1) members.forEach(m => { %>
+        <a class="chip" href="<%= chipUrl('by', m.username) %>" <%- filters.by === m.username ? 'aria-current="true"' : '' %>>Added by <%= m.username %></a>
+      <% }) %>
+      <% if (filtering) { %><a class="chip clear" href="/groups/<%= g.id %>">Clear filters</a><% } %>
+    </nav>
+    </details>
+  </div>
+</aside>
+
+<div class="content">
+<% if (!total.all && !filtering) { %>
+<section class="firstrun panel" aria-labelledby="fr-h">
+  <h2 id="fr-h">Get this trip started</h2>
+  <ol>
+    <% if (!sections.length && ctx.isOwner) { %><li><a href="/groups/<%= g.id %>/settings">Add the cities</a> you plan to visit, in order. They become the stops below.</li><% } %>
+    <li>Use <strong>Invite friends</strong> to share the join link.</li>
+    <% if (ctx.isMember) { %><li><a href="/groups/<%= g.id %>/places/new">Add the first place</a> and give it a priority.</li><% } %>
+  </ol>
+</section>
+<% } %>
+
+<% if (!sections.length) { %>
+  <section class="empty">
+    <h2>No route yet</h2>
+    <p>Add cities in the group settings and they appear here as stops along your trip, in order.</p>
+  </section>
+<% } %>
+
+<ol class="route">
+<% sections.forEach((s, si) => { %>
+  <li class="stop c<%= si % 8 %><%= s.other ? ' is-other' : '' %>">
+    <span class="badge" aria-hidden="true"><%= s.other ? '' : si + 1 %></span>
+    <h2 class="station"><%= s.name %> <span class="n"><%= s.items.length %></span></h2>
+    <% if (!s.items.length) { %>
+      <p class="quiet"><%= filtering ? 'Nothing here matches your filters.' : 'No places here yet.' %></p>
+    <% } %>
+    <ul class="places">
+    <% s.items.forEach(p => { %>
+      <li class="place<%= p.status === 'visited' ? ' is-visited' : '' %>" id="place-<%= p.id %>">
+        <h3><%= p.name %></h3>
+        <div class="tags">
+          <% if (canEditPlace(p)) { %>
+          <details class="prio-menu">
+            <summary class="prio prio-<%= p.priority %>" title="Change priority"><i class="shape shape-<%= p.priority %>"></i><%= PRIORITIES[p.priority] %></summary>
+            <form method="post" action="/places/<%= p.id %>/priority" class="prio-options">
+              <% Object.entries(PRIORITIES).forEach(([k, label]) => { %>
+                <button class="chip" name="priority" value="<%= k %>" <%- p.priority === k ? 'aria-current="true"' : '' %>><i class="shape shape-<%= k %>"></i><%= label %></button>
+              <% }) %>
+            </form>
+          </details>
+          <% } else { %>
+          <span class="prio prio-<%= p.priority %>"><i class="shape shape-<%= p.priority %>"></i><%= PRIORITIES[p.priority] %></span>
+          <% } %>
+          <span class="tag"><%= p.type === 'restaurant' ? 'Restaurant' : 'Sight' %></span>
+          <% if (p.cuisine) { %><span class="tag"><%= p.cuisine %></span><% } %>
+          <% if (p.status === 'visited') { %><span class="tag done">Visited<% if (p.rating) { %>, rated <%= p.rating %>/5<% } %></span><% } %>
+        </div>
+        <% if (p.notes) { %><p class="notes"><%= p.notes %></p><% } %>
+        <p class="wanters" <%- p.wanters ? '' : 'hidden' %>>Keen to go: <span class="names"><%= p.wanters || '' %></span></p>
+        <div class="place-actions">
+          <% if (ctx.isMember) { %>
+          <form method="post" action="/places/<%= p.id %>/want" data-ajax="want" class="inline">
+            <button class="btn small want-btn <%= p.i_want ? '' : 'ghost' %>" aria-pressed="<%= p.i_want ? 'true' : 'false' %>"><span class="want-label"><%= p.i_want ? 'You want to go' : 'I want to go' %></span> <span class="want-count"><%= p.want_count %></span></button>
+          </form>
+          <form method="post" action="/places/<%= p.id %>/visited" data-ajax="visited" class="inline">
+            <button class="btn small ghost visit-btn" aria-pressed="<%= p.status === 'visited' ? 'true' : 'false' %>"><%= p.status === 'visited' ? 'Visited' : 'Mark visited' %></button>
+          </form>
+          <% } %>
+          <% if (p.map_url) { %><a class="textlink" href="<%= p.map_url %>" target="_blank" rel="noopener noreferrer">Open map</a><% } %>
+        </div>
+        <details class="more">
+          <summary>Details</summary>
+          <div class="more-body">
+            <% if (p.address) { %><p class="addr"><%= p.address %></p><% } %>
+            <p class="by">Added by <%= p.author_name %></p>
+            <% if (canEditPlace(p)) { %><a class="textlink" href="/places/<%= p.id %>/edit">Edit this place</a><% } %>
+          </div>
+        </details>
+      </li>
+    <% }) %>
+    </ul>
+    <% if (ctx.isMember && !s.other) { %><a class="textlink addhere" href="/groups/<%= g.id %>/places/new?city=<%= encodeURIComponent(s.name) %>">Add a place in <%= s.name %></a><% } %>
+  </li>
+<% }) %>
+</ol>
+</div>
+</div>
+
+<% if (ctx.isMember) { %>
+<div class="addbar <%= theme(g) %>"><a class="btn accent" href="/groups/<%= g.id %>/places/new">Add a place</a></div>
+<% } %>
+<%- include('_foot') %>

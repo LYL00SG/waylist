@@ -1,0 +1,12 @@
+<%- include('_head', {title: 'Set up'}) %>
+<section class="authwrap">
+<h1>Set up Waylist</h1>
+<p>Create the admin account and choose the site invite code your friends need to sign up.</p>
+<form method="post" action="/setup" class="form panel">
+  <label>Admin username <input name="username" value="<%= form.username || '' %>" required minlength="3" maxlength="30" autocomplete="username"></label>
+  <label>Admin password <input name="password" type="password" required minlength="8" autocomplete="new-password"><span class="hint">At least 8 characters.</span></label>
+  <label>Site invite code <input name="invite" value="<%= form.invite || '' %>" required minlength="4" maxlength="60" autocomplete="off"></label>
+  <button class="btn">Create admin account</button>
+</form>
+</section>
+<%- include('_foot') %>

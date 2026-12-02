@@ -1,0 +1,68 @@
+<%- include('_head', {title: title, width: 'mid'}) %>
+<header class="pagehead">
+  <div>
+    <p class="crumb"><a href="/groups/<%= g.id %>"><%= g.name %></a></p>
+    <h1><%= title %></h1>
+  </div>
+</header>
+<form method="post" action="<%= action %>" class="form cols panel">
+  <label class="span2">Name <input name="name" value="<%= place.name || '' %>" required maxlength="120" autofocus></label>
+
+  <fieldset class="prio-pick">
+    <legend>Priority</legend>
+    <% Object.entries(PRIORITIES).forEach(([k, label]) => { %>
+      <label class="pick"><input type="radio" name="priority" value="<%= k %>" <%= (place.priority || 'want') === k ? 'checked' : '' %>><span><i class="shape shape-<%= k %>"></i><%= label %></span></label>
+    <% }) %>
+  </fieldset>
+
+  <div class="row">
+    <label>Type
+      <select name="type" id="type">
+        <option value="place" <%= place.type !== 'restaurant' ? 'selected' : '' %>>Sight or activity</option>
+        <option value="restaurant" <%= place.type === 'restaurant' ? 'selected' : '' %>>Restaurant</option>
+      </select>
+    </label>
+    <label id="cuisine-wrap">Cuisine <input name="cuisine" value="<%= place.cuisine || '' %>" maxlength="60" placeholder="Ramen"></label>
+  </div>
+
+  <% if (cities.length) { %>
+  <label>City in <%= g.country %>
+    <select name="city" required>
+      <option value="" <%= place.city ? '' : 'selected' %> disabled>Choose a city</option>
+      <% cities.forEach(c => { %><option <%= place.city === c ? 'selected' : '' %>><%= c %></option><% }) %>
+      <% if (place.city && !cities.some(c => c.toLowerCase() === place.city.toLowerCase())) { %><option selected><%= place.city %></option><% } %>
+    </select>
+  </label>
+  <% } else { %>
+  <label>City in <%= g.country %> <input name="city" value="<%= place.city || '' %>" required maxlength="60"></label>
+  <% } %>
+
+  <label>Address <input name="address" value="<%= place.address || '' %>" maxlength="200"></label>
+  <label>Map link <input name="map_url" type="url" value="<%= place.map_url || '' %>" maxlength="500" placeholder="https://maps.app.goo.gl/..."></label>
+  <label class="span2">Notes <textarea name="notes" rows="4" maxlength="2000" placeholder="Opening hours, what to order, how to book"><%= place.notes || '' %></textarea></label>
+
+  <div class="row">
+    <label>Status
+      <select name="status" id="status">
+        <option value="want" <%= place.status !== 'visited' ? 'selected' : '' %>>Not visited yet</option>
+        <option value="visited" <%= place.status === 'visited' ? 'selected' : '' %>>Visited</option>
+      </select>
+    </label>
+    <label id="rating-wrap">Rating
+      <select name="rating">
+        <option value="">No rating</option>
+        <% for (let i = 5; i >= 1; i--) { %><option value="<%= i %>" <%= place.rating === i ? 'selected' : '' %>><%= i %> of 5</option><% } %>
+      </select>
+    </label>
+  </div>
+  <div class="row">
+    <button class="btn">Save place</button>
+    <a class="btn ghost" href="/groups/<%= g.id %>">Cancel</a>
+  </div>
+</form>
+<% if (place.id) { %>
+<form method="post" action="/places/<%= place.id %>/delete" data-confirm="Delete this place for everyone in the group?">
+  <button class="btn danger">Delete place</button>
+</form>
+<% } %>
+<%- include('_foot') %>

@@ -1,0 +1,16 @@
+<%- include('_head', {title: 'Join ' + g.name}) %>
+<section class="panel joinpanel <%= theme(g) %>">
+  <div class="band">
+    <h1>Join <%= g.name %>?</h1>
+    <p class="sub"><%= g.country %>, <%= fmtRange(g) %></p>
+  </div>
+  <div class="join-body">
+    <% if (cities.length) { %><ol class="mini" aria-label="Route"><% cities.forEach((c, i) => { %><li class="c<%= i % 8 %>"><%= c %></li><% }) %></ol><% } %>
+    <p class="hint"><%= owner.username %> owns this group. <%= members %> <%= members === 1 ? 'person has' : 'people have' %> joined.</p>
+    <form method="post" action="/join/<%= g.join_code %>" class="row">
+      <button class="btn accent">Join group</button>
+      <a class="btn ghost" href="/">Not now</a>
+    </form>
+  </div>
+</section>
+<%- include('_foot') %>

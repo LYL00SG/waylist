@@ -1,0 +1,12 @@
+<%- include('_head', {title: 'Log in'}) %>
+<section class="authwrap">
+<h1>Log in</h1>
+<form method="post" action="/login" class="form panel">
+  <input type="hidden" name="next" value="<%= next %>">
+  <label>Username <input name="username" value="<%= form.username || '' %>" required autocomplete="username" autofocus></label>
+  <label>Password <input name="password" type="password" required autocomplete="current-password"></label>
+  <button class="btn">Log in</button>
+</form>
+<p>New here? <a href="/register<%= next && next !== '/' ? '?next=' + encodeURIComponent(next) : '' %>">Create an account</a> with the site invite code.</p>
+</section>
+<%- include('_foot') %>
