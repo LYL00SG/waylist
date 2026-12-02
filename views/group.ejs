@@ -111,10 +111,10 @@
         <div class="place-actions">
           <% if (ctx.isMember) { %>
           <form method="post" action="/places/<%= p.id %>/want" data-ajax="want" class="inline">
-            <button class="btn small want-btn <%= p.i_want ? '' : 'ghost' %>" aria-pressed="<%= p.i_want ? 'true' : 'false' %>"><span class="want-label"><%= p.i_want ? 'You want to go' : 'I want to go' %></span> <span class="want-count"><%= p.want_count %></span></button>
+            <button class="btn small ghost want-btn" aria-pressed="<%= p.i_want ? 'true' : 'false' %>">I want to go<span class="vh"> for <%= p.name %></span> <span class="want-count"><%= p.want_count %></span></button>
           </form>
           <form method="post" action="/places/<%= p.id %>/visited" data-ajax="visited" class="inline">
-            <button class="btn small ghost visit-btn" aria-pressed="<%= p.status === 'visited' ? 'true' : 'false' %>"><%= p.status === 'visited' ? 'Visited' : 'Mark visited' %></button>
+            <button class="btn small ghost visit-btn" aria-pressed="<%= p.status === 'visited' ? 'true' : 'false' %>">Visited<span class="vh"> for <%= p.name %></span></button>
           </form>
           <% } %>
           <% if (p.map_url) { %><a class="textlink" href="<%= p.map_url %>" target="_blank" rel="noopener noreferrer">Open map</a><% } %>

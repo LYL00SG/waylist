@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title><%= typeof title !== 'undefined' && title ? title + ' | ' : '' %>Waylist</title>
+<title><%= error ? 'Error: ' : '' %><%= typeof title !== 'undefined' && title ? title + ' | ' : '' %>Waylist</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="<%= typeof width !== 'undefined' ? 'is-' + width : '' %>">
@@ -22,4 +22,4 @@
   <% } %>
 </header>
 <main>
-<% if (error) { %><p class="alert" role="alert"><%= error %></p><% } %>
+<% if (error) { %><p class="alert" role="alert" tabindex="-1" id="form-error"><%= error %></p><% } %>

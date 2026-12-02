@@ -156,6 +156,8 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
   res.locals.user = req.user;
   res.locals.error = null;
+  res.locals.field = null; // name(s) of the form field(s) the error is about
+  res.locals.fa = (field, n) => ([].concat(field || []).includes(n) ? ` aria-invalid="true" aria-describedby="err-${n}"` : '');
   res.locals.path = req.path;
   res.locals.next = '';
   next();
@@ -226,12 +228,12 @@ function groupForm(body) {
   // no swatch picked: derive a colour from the name so every group has one
   const c = parseInt(body.color, 10);
   f.color = Number.isInteger(c) && c >= 0 && c < 8 ? c : db.colorFor(f.name);
-  let error = null;
-  if (!f.name || !f.country) error = 'Give the group a name and a country.';
-  else if (f.start_date && !isDate(f.start_date)) error = 'Start date is not a valid date.';
-  else if (f.end_date && !isDate(f.end_date)) error = 'End date is not a valid date.';
-  else if (f.start_date && f.end_date && f.end_date < f.start_date) error = 'The end date is before the start date.';
-  return { f, error };
+  let error = null, field = null;
+  if (!f.name || !f.country) { error = 'Give the group a name and a country.'; field = ['name', 'country'].filter((k) => !f[k]); }
+  else if (f.start_date && !isDate(f.start_date)) { error = 'Start date is not a valid date.'; field = 'start_date'; }
+  else if (f.end_date && !isDate(f.end_date)) { error = 'End date is not a valid date.'; field = 'end_date'; }
+  else if (f.start_date && f.end_date && f.end_date < f.start_date) { error = 'The end date is before the start date.'; field = 'end_date'; }
+  return { f, error, field };
 }
 
 function saveCities(groupId, cities) {
@@ -245,6 +247,8 @@ const membersOf = (gid) => db.prepare(`SELECT u.id, u.username, gm.joined_at FRO
   WHERE gm.group_id = ? ORDER BY gm.joined_at, u.id`).all(gid);
 
 // ---------- setup / auth ----------
+// which input an auth error message is about (for aria-invalid on the form)
+const authField = (err) => (/^Password/.test(err) ? 'password' : /invite/i.test(err) ? 'invite' : 'username');
 function validateNewUser(username, password) {
   if (!/^[A-Za-z0-9_.-]{3,30}$/.test(username)) return 'Username must be 3 to 30 characters: letters, numbers, _ . -';
   if (password.length < 8) return 'Password must be at least 8 characters.';
@@ -260,7 +264,7 @@ app.post('/setup', async (req, res) => {
   if (!needsSetup()) return res.redirect('/');
   const username = clean(req.body.username, 30), password = String(req.body.password || ''), invite = clean(req.body.invite, 60);
   const err = validateNewUser(username, password) || (invite.length < 4 ? 'The invite code must be at least 4 characters.' : null);
-  if (err) return res.status(400).render('setup', { form: { username, invite }, error: err });
+  if (err) return res.status(400).render('setup', { form: { username, invite }, error: err, field: authField(err) });
   const info = db.prepare('INSERT INTO users (username, password_hash, is_admin) VALUES (?,?,1)').run(username, await bcrypt.hash(password, 11));
   setSetting('invite_code', invite);
   startSession(res, Number(info.lastInsertRowid));
@@ -283,7 +287,7 @@ app.post('/login', async (req, res) => {
   const ok = await bcrypt.compare(password, u ? u.password_hash : DUMMY_HASH);
   if (!u || !ok) {
     recordAttempt(req);
-    return res.status(401).render('login', { form: { username }, next, error: 'Wrong username or password.' });
+    return res.status(401).render('login', { form: { username }, next, error: 'Wrong username or password.', field: ['username', 'password'] });
   }
   startSession(res, u.id);
   res.redirect(next);
@@ -298,12 +302,12 @@ app.post('/register', async (req, res) => {
   if (needsSetup()) return res.redirect('/setup');
   const username = clean(req.body.username, 30), password = String(req.body.password || ''), invite = String(req.body.invite || '');
   const next = safeNext(req.body.next);
-  const fail = (code, error) => res.status(code).render('register', { form: { username }, next, error });
+  const fail = (code, error, field) => res.status(code).render('register', { form: { username }, next, error, field });
   if (throttled(req)) return fail(429, 'Too many attempts. Try again in 15 minutes.');
-  if (!safeEqual(invite, getSetting('invite_code') || '')) { recordAttempt(req); return fail(403, 'That site invite code is not right.'); }
+  if (!safeEqual(invite, getSetting('invite_code') || '')) { recordAttempt(req); return fail(403, 'That site invite code is not right.', 'invite'); }
   const err = validateNewUser(username, password);
-  if (err) return fail(400, err);
-  if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) return fail(400, 'That username is taken.');
+  if (err) return fail(400, err, authField(err));
+  if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) return fail(400, 'That username is taken.', 'username');
   const info = db.prepare('INSERT INTO users (username, password_hash, is_admin) VALUES (?,?,0)').run(username, await bcrypt.hash(password, 11));
   startSession(res, Number(info.lastInsertRowid));
   res.redirect(next);
@@ -354,8 +358,8 @@ app.get('/groups/new', requireLogin, (req, res) => {
 });
 
 app.post('/groups', requireLogin, (req, res) => {
-  const { f, error } = groupForm(req.body);
-  if (error) return res.status(400).render('group_form', { f, action: '/groups', title: 'New group', ctx: null, error });
+  const { f, error, field } = groupForm(req.body);
+  if (error) return res.status(400).render('group_form', { f, action: '/groups', title: 'New group', ctx: null, error, field });
   const id = db.transaction(() => {
     const gid = Number(db.prepare('INSERT INTO groups (name,country,start_date,end_date,description,owner_id,join_code,color) VALUES (?,?,?,?,?,?,?,?)')
       .run(f.name, f.country, f.start_date, f.end_date, f.description, req.user.id, newJoinCode(), f.color).lastInsertRowid);
@@ -435,18 +439,18 @@ app.get('/groups/:id/settings', requireLogin, (req, res) => {
   });
 });
 
-function renderSettingsError(req, res, ctx, f, error) {
+function renderSettingsError(req, res, ctx, f, error, field) {
   res.status(400).render('group_form', {
     f: { ...f, id: ctx.g.id, join_code: ctx.g.join_code, owner_id: ctx.g.owner_id }, action: `/groups/${ctx.g.id}`, title: 'Group settings',
-    ctx, members: membersOf(ctx.g.id), joinUrl: `${req.protocol}://${req.get('host')}/join/${ctx.g.join_code}`, error,
+    ctx, members: membersOf(ctx.g.id), joinUrl: `${req.protocol}://${req.get('host')}/join/${ctx.g.join_code}`, error, field,
   });
 }
 
 app.post('/groups/:id', requireLogin, (req, res) => {
   const ctx = ownerCtx(req, res);
   if (!ctx) return;
-  const { f, error } = groupForm(req.body);
-  if (error) return renderSettingsError(req, res, ctx, f, error);
+  const { f, error, field } = groupForm(req.body);
+  if (error) return renderSettingsError(req, res, ctx, f, error, field);
   db.transaction(() => {
     db.prepare('UPDATE groups SET name=?,country=?,start_date=?,end_date=?,description=?,color=? WHERE id=?')
       .run(f.name, f.country, f.start_date, f.end_date, f.description, f.color, ctx.g.id);
@@ -534,10 +538,10 @@ function placeForm(body) {
   const r = parseInt(body.rating, 10);
   if (f.status === 'visited' && r >= 1 && r <= 5) f.rating = r;
   if (f.type !== 'restaurant') f.cuisine = '';
-  let error = null;
-  if (!f.name || !f.city) error = 'Name and city are required.';
-  else if (f.map_url && !/^https?:\/\//i.test(f.map_url)) error = 'The map link must start with http:// or https://';
-  return { f, error };
+  let error = null, field = null;
+  if (!f.name || !f.city) { error = 'Name and city are required.'; field = ['name', 'city'].filter((k) => !f[k]); }
+  else if (f.map_url && !/^https?:\/\//i.test(f.map_url)) { error = 'The map link must start with http:// or https://'; field = 'map_url'; }
+  return { f, error, field };
 }
 
 app.get('/groups/:id/places/new', requireLogin, (req, res) => {
@@ -551,8 +555,8 @@ app.get('/groups/:id/places/new', requireLogin, (req, res) => {
 app.post('/groups/:id/places', requireLogin, (req, res) => {
   const ctx = memberCtx(req, res, req.params.id);
   if (!ctx) return;
-  const { f, error } = placeForm(req.body);
-  if (error) return res.status(400).render('place_form', { g: ctx.g, cities: citiesOf(ctx.g.id), place: f, action: `/groups/${ctx.g.id}/places`, title: 'Add a place', error });
+  const { f, error, field } = placeForm(req.body);
+  if (error) return res.status(400).render('place_form', { g: ctx.g, cities: citiesOf(ctx.g.id), place: f, action: `/groups/${ctx.g.id}/places`, title: 'Add a place', error, field });
   db.prepare(`INSERT INTO places (group_id,user_id,author_name,name,type,city,address,map_url,cuisine,notes,priority,status,rating)
               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(ctx.g.id, req.user.id, req.user.username, f.name, f.type, f.city, f.address, f.map_url, f.cuisine, f.notes, f.priority, f.status, f.rating);
@@ -578,8 +582,8 @@ app.get('/places/:pid/edit', requireLogin, (req, res) => {
 app.post('/places/:pid', requireLogin, (req, res) => {
   const ctx = editableCtx(req, res);
   if (!ctx) return;
-  const { f, error } = placeForm(req.body);
-  if (error) return res.status(400).render('place_form', { g: ctx.g, cities: citiesOf(ctx.g.id), place: { ...f, id: ctx.place.id }, action: `/places/${ctx.place.id}`, title: 'Edit place', error });
+  const { f, error, field } = placeForm(req.body);
+  if (error) return res.status(400).render('place_form', { g: ctx.g, cities: citiesOf(ctx.g.id), place: { ...f, id: ctx.place.id }, action: `/places/${ctx.place.id}`, title: 'Edit place', error, field });
   db.prepare(`UPDATE places SET name=?,type=?,city=?,address=?,map_url=?,cuisine=?,notes=?,priority=?,status=?,rating=? WHERE id=?`)
     .run(f.name, f.type, f.city, f.address, f.map_url, f.cuisine, f.notes, f.priority, f.status, f.rating, ctx.place.id);
   res.redirect('/groups/' + ctx.g.id);

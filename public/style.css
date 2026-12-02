@@ -218,7 +218,10 @@ textarea{resize:vertical}
 .wanters{margin:6px 0 0;font-size:.9rem;font-weight:600}
 .place-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:10px}
 .want-btn[aria-pressed="true"]{background:var(--want);border-color:var(--want);color:var(--on-ink)}
-.visit-btn[aria-pressed="true"]{border-color:var(--done);color:var(--done)}
+.visit-btn[aria-pressed="true"]{background:var(--done);border-color:var(--done);color:var(--on-ink)}
+.field-error{display:block;color:var(--must);font-weight:600;font-size:.92rem}
+input[aria-invalid="true"],select[aria-invalid="true"]{border-color:var(--must)}
+.alert:focus{outline:2px solid var(--ink);outline-offset:2px}
 .textlink{display:inline-flex;align-items:center;min-height:44px;font-size:.92rem;font-weight:650}
 .by{font-size:.88rem;color:var(--muted)}
 .addhere{display:inline-block;margin-top:10px}

@@ -6,7 +6,7 @@
   </div>
 </header>
 <form method="post" action="<%= action %>" class="form cols panel">
-  <label class="span2">Name <input name="name" value="<%= place.name || '' %>" required maxlength="120" autofocus></label>
+  <label class="span2">Name <input name="name" value="<%= place.name || '' %>" required maxlength="120" <%- error ? '' : 'autofocus' %><%- fa(field, 'name') %>><%- include('_fielderr', {n: 'name'}) %></label>
 
   <fieldset class="prio-pick">
     <legend>Priority</legend>
@@ -27,18 +27,19 @@
 
   <% if (cities.length) { %>
   <label>City in <%= g.country %>
-    <select name="city" required>
+    <select name="city" required<%- fa(field, 'city') %>>
       <option value="" <%= place.city ? '' : 'selected' %> disabled>Choose a city</option>
       <% cities.forEach(c => { %><option <%= place.city === c ? 'selected' : '' %>><%= c %></option><% }) %>
       <% if (place.city && !cities.some(c => c.toLowerCase() === place.city.toLowerCase())) { %><option selected><%= place.city %></option><% } %>
     </select>
+    <%- include('_fielderr', {n: 'city'}) %>
   </label>
   <% } else { %>
-  <label>City in <%= g.country %> <input name="city" value="<%= place.city || '' %>" required maxlength="60"></label>
+  <label>City in <%= g.country %> <input name="city" value="<%= place.city || '' %>" required maxlength="60"<%- fa(field, 'city') %>><%- include('_fielderr', {n: 'city'}) %></label>
   <% } %>
 
   <label>Address <input name="address" value="<%= place.address || '' %>" maxlength="200"></label>
-  <label>Map link <input name="map_url" type="url" value="<%= place.map_url || '' %>" maxlength="500" placeholder="https://maps.app.goo.gl/..."></label>
+  <label>Map link <input name="map_url" type="url" value="<%= place.map_url || '' %>" maxlength="500" placeholder="https://maps.app.goo.gl/..."<%- fa(field, 'map_url') %>><%- include('_fielderr', {n: 'map_url'}) %></label>
   <label class="span2">Notes <textarea name="notes" rows="4" maxlength="2000" placeholder="Opening hours, what to order, how to book"><%= place.notes || '' %></textarea></label>
 
   <div class="row">
