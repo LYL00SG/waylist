@@ -15,6 +15,18 @@ app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 if (PROD) app.set('trust proxy', 1);
 app.disable('x-powered-by');
+app.locals.INVITE_MIN = INVITE_MIN;
+// View defaults come first so the error page can render even if a later step (body parser) fails.
+app.use((req, res, next) => {
+  res.locals.user = null;
+  res.locals.error = null;
+  res.locals.field = null; // name(s) of the form field(s) the error is about
+  // aria attributes for an invalid field; describedby points at its inline message unless told otherwise
+  res.locals.fa = (field, n, describedby = 'err-' + n) => ([].concat(field || []).includes(n) ? ` aria-invalid="true" aria-describedby="${describedby}"` : '');
+  res.locals.path = req.path;
+  res.locals.next = '';
+  next();
+});
 app.use(express.urlencoded({ extended: false, limit: '50kb' }));
 app.use('/static/fonts', express.static(path.join(__dirname, 'node_modules/@fontsource-variable/archivo/files'), { maxAge: '30d' }));
 app.use('/static', express.static(path.join(__dirname, 'public')));
@@ -123,8 +135,11 @@ function safeEqual(a, b) {
 }
 
 // in-memory throttles for login / register / setup / join-code guessing
-const MAX_ATTEMPTS = 10;            // failed attempts per IP or per username
-const INVITE_MAX_ATTEMPTS = 50;     // failed invite codes, all IPs combined
+const MAX_ATTEMPTS = 10;            // failed attempts per IP
+// Per-username cap across all IPs. Kept well above the per-IP cap so that one client cannot lock
+// someone else out with a handful of requests; it only stops guessing spread over many IPs.
+const USERNAME_MAX_ATTEMPTS = 100;
+const INVITE_MAX_ATTEMPTS = 50;     // failed invite codes, all IPs combined (only while the stored code is short)
 const ATTEMPT_WINDOW = 15 * 60e3;   // ms
 const attempts = new Map();         // key -> timestamps of recent failures
 function recent(key) {
@@ -151,23 +166,22 @@ app.use((req, res, next) => {
   next();
 });
 
+// The host the browser used. Behind the one trusted proxy (production) that is X-Forwarded-Host when
+// the proxy sets it, because many proxies rewrite Host to the upstream name.
+const requestHost = (req) => (PROD && String(req.headers['x-forwarded-host'] || '').split(',')[0].trim()) || req.headers.host;
+
 // CSRF: SameSite=Lax cookie plus an Origin (or same-host Referer) check on state-changing requests
 app.use((req, res, next) => {
   if (req.method !== 'POST') return next();
   const source = req.headers.origin || req.headers.referer;
   if (!source) return res.status(403).send('Bad origin');
-  try { if (new URL(source).host !== req.headers.host) return res.status(403).send('Bad origin'); }
+  try { if (new URL(source).host !== requestHost(req)) return res.status(403).send('Bad origin'); }
   catch { return res.status(403).send('Bad origin'); }
   next();
 });
 
 app.use((req, res, next) => {
   res.locals.user = req.user;
-  res.locals.error = null;
-  res.locals.field = null; // name(s) of the form field(s) the error is about
-  res.locals.fa = (field, n) => ([].concat(field || []).includes(n) ? ` aria-invalid="true" aria-describedby="err-${n}"` : '');
-  res.locals.path = req.path;
-  res.locals.next = '';
   next();
 });
 
@@ -271,21 +285,30 @@ const membersOf = (gid) => db.prepare(`SELECT u.id, u.username, gm.joined_at FRO
   WHERE gm.group_id = ? ORDER BY gm.joined_at, u.id`).all(gid);
 
 // ---------- setup / auth ----------
-// which input an auth error message is about (for aria-invalid on the form)
-const authField = (err) => (/^Password/.test(err) ? 'password' : /invite/i.test(err) ? 'invite' : 'username');
+// Returns { error, field } (field = the input the message is about) or null when valid.
 function validateNewUser(username, password) {
-  if (!/^[A-Za-z0-9_.-]{3,30}$/.test(username)) return 'Username must be 3 to 30 characters: letters, numbers, _ . -';
-  if (password.length < 8) return 'Password must be at least 8 characters.';
+  if (!/^[A-Za-z0-9_.-]{3,30}$/.test(username)) return { error: 'Username must be 3 to 30 characters: letters, numbers, _ . -', field: 'username' };
+  if (password.length < 8) return { error: 'Password must be at least 8 characters.', field: 'password' };
   return null;
 }
 
-// First-run setup: in production it needs the SETUP_TOKEN env var; otherwise only loopback clients may use it.
+// First-run setup. If SETUP_TOKEN is set (any environment) it must be entered on the form. Production
+// without a token refuses setup. Outside production without a token, only a direct local request is
+// allowed: loopback peer, loopback Host and no proxy headers, because a proxy or tunnel running on this
+// machine also connects from loopback and would otherwise open setup to the internet.
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'forwarded', 'cf-connecting-ip'];
+const isLoopbackHost = (host) => /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(String(host || ''));
 function setupRefusal(req) {
-  if (PROD) return SETUP_TOKEN ? null : 'Setup is disabled: set the SETUP_TOKEN environment variable and restart the server.';
-  return LOOPBACK.has(req.socket.remoteAddress) ? null : 'Setup can only be opened from the machine the server runs on.';
+  if (SETUP_TOKEN) return null;
+  if (PROD) return 'Setup is disabled: set the SETUP_TOKEN environment variable and restart the server.';
+  if (!LOOPBACK.has(req.socket.remoteAddress)) return 'Setup can only be opened from the machine the server runs on.';
+  if (PROXY_HEADERS.some((h) => req.headers[h]) || !isLoopbackHost(req.headers.host)) {
+    return 'Setup cannot be opened through a proxy or tunnel. Set SETUP_TOKEN and restart the server, or open http://localhost directly.';
+  }
+  return null;
 }
-const setupForm = (res, code, form, error, field) => res.status(code).render('setup', { form, needToken: PROD, error, field });
+const setupForm = (res, code, form, error, field) => res.status(code).render('setup', { form, needToken: !!SETUP_TOKEN, error, field });
 
 app.get('/setup', (req, res) => {
   if (!needsSetup()) return res.redirect('/');
@@ -300,12 +323,12 @@ app.post('/setup', wrap(async (req, res) => {
   if (refusal) return res.status(403).render('error', { message: refusal });
   const username = clean(req.body.username, 30), password = String(req.body.password || ''), invite = clean(req.body.invite, 60);
   if (throttled(req)) return setupForm(res, 429, { username, invite }, 'Too many attempts. Try again in 15 minutes.');
-  if (PROD && !safeEqual(String(req.body.token || ''), SETUP_TOKEN)) {
+  if (SETUP_TOKEN && !safeEqual(String(req.body.token || ''), SETUP_TOKEN)) {
     recordAttempt(req);
     return setupForm(res, 403, { username, invite }, 'That setup token is not right.', 'token');
   }
-  const err = validateNewUser(username, password) || (invite.length < INVITE_MIN ? `The invite code must be at least ${INVITE_MIN} characters.` : null);
-  if (err) return setupForm(res, 400, { username, invite }, err, authField(err));
+  const bad = validateNewUser(username, password) || (invite.length < INVITE_MIN ? { error: `The invite code must be at least ${INVITE_MIN} characters.`, field: 'invite' } : null);
+  if (bad) return setupForm(res, 400, { username, invite }, bad.error, bad.field);
   const passwordHash = await bcrypt.hash(password, 11);
   // re-check after the await: another request may have finished setup meanwhile
   const userId = db.transaction(() => {
@@ -330,7 +353,7 @@ const DUMMY_HASH = bcrypt.hashSync('dummy-password', 11);
 app.post('/login', wrap(async (req, res) => {
   const username = clean(req.body.username, 30), password = String(req.body.password || '').slice(0, 200);
   const next = safeNext(req.body.next);
-  if (throttled(req) || limited(userKey(username))) return res.status(429).render('login', { form: { username }, next, error: 'Too many attempts. Try again in 15 minutes.' });
+  if (throttled(req) || limited(userKey(username), USERNAME_MAX_ATTEMPTS)) return res.status(429).render('login', { form: { username }, next, error: 'Too many attempts. Try again in 15 minutes.' });
   const u = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
   const ok = await bcrypt.compare(password, u ? u.password_hash : DUMMY_HASH);
   if (!u || !ok) {
@@ -352,10 +375,14 @@ app.post('/register', wrap(async (req, res) => {
   const username = clean(req.body.username, 30), password = String(req.body.password || ''), invite = String(req.body.invite || '');
   const next = safeNext(req.body.next);
   const fail = (code, error, field) => res.status(code).render('register', { form: { username }, next, error, field });
-  if (throttled(req) || limited(INVITE_KEY, INVITE_MAX_ATTEMPTS)) return fail(429, 'Too many attempts. Try again in 15 minutes.');
-  if (!safeEqual(invite, getSetting('invite_code') || '')) { recordAttempt(req); addAttempt(INVITE_KEY); return fail(403, 'That site invite code is not right.', 'invite'); }
-  const err = validateNewUser(username, password);
-  if (err) return fail(400, err, authField(err));
+  // A code of INVITE_MIN+ characters cannot be guessed in practice, so the all-IPs failure cap only applies
+  // while a short legacy code is stored. That way spreading bad guesses across IPs cannot block valid sign-ups.
+  const stored = getSetting('invite_code') || '';
+  const guessable = stored.length < INVITE_MIN;
+  if (throttled(req) || (guessable && limited(INVITE_KEY, INVITE_MAX_ATTEMPTS))) return fail(429, 'Too many attempts. Try again in 15 minutes.');
+  if (!safeEqual(invite, stored)) { recordAttempt(req); if (guessable) addAttempt(INVITE_KEY); return fail(403, 'That site invite code is not right.', 'invite'); }
+  const bad = validateNewUser(username, password);
+  if (bad) return fail(400, bad.error, bad.field);
   const passwordHash = await bcrypt.hash(password, 11);
   // no await between the check and the INSERT, so concurrent requests cannot both pass the check
   if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) return fail(400, 'That username is taken.', 'username');
@@ -716,6 +743,8 @@ app.post('/admin/users/:id/delete', requireLogin, requireAdmin, (req, res) => {
 
 app.use((req, res) => res.status(404).render('error', { message: 'Page not found.' }));
 app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err.type === 'entity.too.large') return res.status(413).render('error', { message: 'That request was too large. Shorten your text and try again.' });
   console.error(err);
   res.status(500).render('error', { message: 'Something went wrong on our side. Try again.' });
 });
