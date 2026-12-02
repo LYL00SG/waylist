@@ -11,6 +11,8 @@ Plan trips with friends. Create a travel group (country, cities, dates), share i
 
 Open http://localhost:3000. On first run you are sent to `/setup` to create the admin account and the site invite code friends need to sign up at `/register`.
 
+Outside production, `/setup` only accepts requests from the same machine (localhost), so open it from the computer running the server. The invite code must be at least 12 characters.
+
 ## How it works
 - A **group** is one trip: name, one country, an ordered list of cities, optional dates. Each city is a stop on the group page.
 - Friends join with the group's **join link or code**. They need a Waylist account first (sign up with the site invite code).
@@ -23,9 +25,10 @@ Open http://localhost:3000. On first run you are sent to `/setup` to create the 
 - `PORT` (default 3000)
 - `DATA_DIR` - where `app.db` lives (default `./data`). Back up by copying `app.db`.
 - `NODE_ENV=production` - Secure cookies and proxy trust (needs HTTPS in front).
+- `SETUP_TOKEN` - required for first-run `/setup` when `NODE_ENV=production`; setup is refused if it is unset. Choose a long random value, enter it on the setup page, then remove it (it is ignored once an admin exists).
 
 ## Upgrading
 The database upgrades itself on start (schema version 2). Places from the old single-list version are moved into an "Imported places" group.
 
 ## Deploy later
-`docker build -t waylist .`, then run with a persistent volume at `/data`, behind HTTPS (Render/Fly.io/VPS + reverse proxy). SQLite needs a single instance with a persistent disk.
+`docker build -t waylist .`, then run with a persistent volume at `/data`, behind HTTPS (Render/Fly.io/VPS + reverse proxy). The image sets `NODE_ENV=production`, so pass a one-time `SETUP_TOKEN` (for example `docker run -e SETUP_TOKEN=... -v waylist:/data -p 3000:3000 waylist`), open `/setup`, paste the token, create the admin, and then restart without it. SQLite needs a single instance with a persistent disk.

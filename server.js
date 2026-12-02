@@ -8,6 +8,8 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const PROD = process.env.NODE_ENV === 'production';
 const SESSION_DAYS = 30;
+const SETUP_TOKEN = process.env.SETUP_TOKEN || '';
+const INVITE_MIN = 12; // applies when setting a code; shorter codes already stored keep working
 
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
@@ -35,6 +37,8 @@ const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
 const clean = (v, max) => String(v ?? '').trim().slice(0, max);
 const getSetting = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value;
 const setSetting = (k, v) => db.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, v);
+// Express 4 ignores rejected promises from async handlers; route them to the error handler
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const wantsJson = (req) => (req.get('accept') || '').includes('application/json');
 
 function parseCookies(header = '') {
@@ -118,19 +122,24 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(Buffer.from(hash(a)), Buffer.from(hash(b)));
 }
 
-// per-IP throttle for login / register / join-code guessing
-const attempts = new Map();
-function throttled(req) {
+// in-memory throttles for login / register / setup / join-code guessing
+const MAX_ATTEMPTS = 10;            // failed attempts per IP or per username
+const INVITE_MAX_ATTEMPTS = 50;     // failed invite codes, all IPs combined
+const ATTEMPT_WINDOW = 15 * 60e3;   // ms
+const attempts = new Map();         // key -> timestamps of recent failures
+function recent(key) {
   const now = Date.now();
-  const rec = (attempts.get(req.ip) || []).filter((t) => now - t < 15 * 60e3);
-  attempts.set(req.ip, rec);
-  return rec.length >= 10;
+  const rec = (attempts.get(key) || []).filter((t) => now - t < ATTEMPT_WINDOW);
+  if (rec.length) attempts.set(key, rec); else attempts.delete(key);
+  return rec;
 }
-const recordAttempt = (req) => {
-  const rec = attempts.get(req.ip) || [];
-  rec.push(Date.now());
-  attempts.set(req.ip, rec);
-};
+const limited = (key, max = MAX_ATTEMPTS) => recent(key).length >= max;
+const addAttempt = (key) => { const rec = recent(key); rec.push(Date.now()); attempts.set(key, rec); };
+const throttled = (req) => limited('ip:' + req.ip);
+const recordAttempt = (req) => addAttempt('ip:' + req.ip);
+const userKey = (username) => 'user:' + username.toLowerCase();
+const INVITE_KEY = 'invite';
+setInterval(() => { for (const key of [...attempts.keys()]) recent(key); }, ATTEMPT_WINDOW).unref();
 
 app.use((req, res, next) => {
   req.user = null;
@@ -142,14 +151,13 @@ app.use((req, res, next) => {
   next();
 });
 
-// CSRF: SameSite=Lax cookie plus an Origin check on state-changing requests
+// CSRF: SameSite=Lax cookie plus an Origin (or same-host Referer) check on state-changing requests
 app.use((req, res, next) => {
   if (req.method !== 'POST') return next();
-  const origin = req.headers.origin;
-  if (origin) {
-    try { if (new URL(origin).host !== req.headers.host) return res.status(403).send('Bad origin'); }
-    catch { return res.status(403).send('Bad origin'); }
-  }
+  const source = req.headers.origin || req.headers.referer;
+  if (!source) return res.status(403).send('Bad origin');
+  try { if (new URL(source).host !== req.headers.host) return res.status(403).send('Bad origin'); }
+  catch { return res.status(403).send('Bad origin'); }
   next();
 });
 
@@ -251,21 +259,45 @@ function validateNewUser(username, password) {
   return null;
 }
 
+// First-run setup: in production it needs the SETUP_TOKEN env var; otherwise only loopback clients may use it.
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+function setupRefusal(req) {
+  if (PROD) return SETUP_TOKEN ? null : 'Setup is disabled: set the SETUP_TOKEN environment variable and restart the server.';
+  return LOOPBACK.has(req.socket.remoteAddress) ? null : 'Setup can only be opened from the machine the server runs on.';
+}
+const setupForm = (res, code, form, error) => res.status(code).render('setup', { form, needToken: PROD, error });
+
 app.get('/setup', (req, res) => {
   if (!needsSetup()) return res.redirect('/');
-  res.render('setup', { form: {} });
+  const refusal = setupRefusal(req);
+  if (refusal) return res.status(403).render('error', { message: refusal });
+  setupForm(res, 200, {}, null);
 });
 
-app.post('/setup', async (req, res) => {
+app.post('/setup', wrap(async (req, res) => {
   if (!needsSetup()) return res.redirect('/');
+  const refusal = setupRefusal(req);
+  if (refusal) return res.status(403).render('error', { message: refusal });
   const username = clean(req.body.username, 30), password = String(req.body.password || ''), invite = clean(req.body.invite, 60);
-  const err = validateNewUser(username, password) || (invite.length < 4 ? 'The invite code must be at least 4 characters.' : null);
-  if (err) return res.status(400).render('setup', { form: { username, invite }, error: err });
-  const info = db.prepare('INSERT INTO users (username, password_hash, is_admin) VALUES (?,?,1)').run(username, await bcrypt.hash(password, 11));
-  setSetting('invite_code', invite);
-  startSession(res, Number(info.lastInsertRowid));
+  if (throttled(req)) return setupForm(res, 429, { username, invite }, 'Too many attempts. Try again in 15 minutes.');
+  if (PROD && !safeEqual(String(req.body.token || ''), SETUP_TOKEN)) {
+    recordAttempt(req);
+    return setupForm(res, 403, { username, invite }, 'That setup token is not right.');
+  }
+  const err = validateNewUser(username, password) || (invite.length < INVITE_MIN ? `The invite code must be at least ${INVITE_MIN} characters.` : null);
+  if (err) return setupForm(res, 400, { username, invite }, err);
+  const passwordHash = await bcrypt.hash(password, 11);
+  // re-check after the await: another request may have finished setup meanwhile
+  const userId = db.transaction(() => {
+    if (!needsSetup()) return null;
+    const info = db.prepare('INSERT INTO users (username, password_hash, is_admin) VALUES (?,?,1)').run(username, passwordHash);
+    setSetting('invite_code', invite);
+    return Number(info.lastInsertRowid);
+  });
+  if (userId === null) return res.redirect('/');
+  startSession(res, userId);
   res.redirect('/');
-});
+}));
 
 app.get('/login', (req, res) => {
   if (needsSetup()) return res.redirect('/setup');
@@ -275,39 +307,42 @@ app.get('/login', (req, res) => {
 });
 
 const DUMMY_HASH = bcrypt.hashSync('dummy-password', 11);
-app.post('/login', async (req, res) => {
+app.post('/login', wrap(async (req, res) => {
   const username = clean(req.body.username, 30), password = String(req.body.password || '').slice(0, 200);
   const next = safeNext(req.body.next);
-  if (throttled(req)) return res.status(429).render('login', { form: { username }, next, error: 'Too many attempts. Try again in 15 minutes.' });
+  if (throttled(req) || limited(userKey(username))) return res.status(429).render('login', { form: { username }, next, error: 'Too many attempts. Try again in 15 minutes.' });
   const u = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
   const ok = await bcrypt.compare(password, u ? u.password_hash : DUMMY_HASH);
   if (!u || !ok) {
     recordAttempt(req);
+    addAttempt(userKey(username));
     return res.status(401).render('login', { form: { username }, next, error: 'Wrong username or password.' });
   }
   startSession(res, u.id);
   res.redirect(next);
-});
+}));
 
 app.get('/register', (req, res) => {
   if (needsSetup()) return res.redirect('/setup');
   res.render('register', { form: {}, next: safeNext(req.query.next) });
 });
 
-app.post('/register', async (req, res) => {
+app.post('/register', wrap(async (req, res) => {
   if (needsSetup()) return res.redirect('/setup');
   const username = clean(req.body.username, 30), password = String(req.body.password || ''), invite = String(req.body.invite || '');
   const next = safeNext(req.body.next);
   const fail = (code, error) => res.status(code).render('register', { form: { username }, next, error });
-  if (throttled(req)) return fail(429, 'Too many attempts. Try again in 15 minutes.');
-  if (!safeEqual(invite, getSetting('invite_code') || '')) { recordAttempt(req); return fail(403, 'That site invite code is not right.'); }
+  if (throttled(req) || limited(INVITE_KEY, INVITE_MAX_ATTEMPTS)) return fail(429, 'Too many attempts. Try again in 15 minutes.');
+  if (!safeEqual(invite, getSetting('invite_code') || '')) { recordAttempt(req); addAttempt(INVITE_KEY); return fail(403, 'That site invite code is not right.'); }
   const err = validateNewUser(username, password);
   if (err) return fail(400, err);
+  const passwordHash = await bcrypt.hash(password, 11);
+  // no await between the check and the INSERT, so concurrent requests cannot both pass the check
   if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) return fail(400, 'That username is taken.');
-  const info = db.prepare('INSERT INTO users (username, password_hash, is_admin) VALUES (?,?,0)').run(username, await bcrypt.hash(password, 11));
+  const info = db.prepare('INSERT INTO users (username, password_hash, is_admin) VALUES (?,?,0)').run(username, passwordHash);
   startSession(res, Number(info.lastInsertRowid));
   res.redirect(next);
-});
+}));
 
 app.post('/logout', (req, res) => {
   const token = parseCookies(req.headers.cookie).sid;
@@ -638,19 +673,19 @@ app.get('/admin', requireLogin, requireAdmin, (req, res) => {
 
 app.post('/admin/invite', requireLogin, requireAdmin, (req, res) => {
   const invite = clean(req.body.invite, 60);
-  if (invite.length < 4) return res.redirect('/admin?msg=Invite+code+must+be+at+least+4+characters');
+  if (invite.length < INVITE_MIN) return res.redirect(`/admin?msg=Invite+code+must+be+at+least+${INVITE_MIN}+characters`);
   setSetting('invite_code', invite);
   res.redirect('/admin?msg=Site+invite+code+updated');
 });
 
-app.post('/admin/users/:id/reset', requireLogin, requireAdmin, async (req, res) => {
+app.post('/admin/users/:id/reset', requireLogin, requireAdmin, wrap(async (req, res) => {
   const pw = String(req.body.password || '');
   if (pw.length < 8) return res.redirect('/admin?msg=Password+must+be+at+least+8+characters');
   const id = Number(req.params.id);
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(await bcrypt.hash(pw, 11), id);
   db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
   res.redirect('/admin?msg=Password+reset');
-});
+}));
 
 app.post('/admin/users/:id/delete', requireLogin, requireAdmin, (req, res) => {
   const id = Number(req.params.id);
