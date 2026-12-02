@@ -219,6 +219,8 @@ textarea{resize:vertical}
 .place-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:10px}
 .want-btn[aria-pressed="true"]{background:var(--want);border-color:var(--want);color:var(--on-ink)}
 .visit-btn[aria-pressed="true"]{background:var(--done);border-color:var(--done);color:var(--on-ink)}
+/* pressed state is also shown by a check mark, so it never depends on colour alone */
+.want-btn[aria-pressed="true"]::before,.visit-btn[aria-pressed="true"]::before{content:"";width:5px;height:10px;margin:-3px 2px 0 0;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)}
 .field-error{display:block;color:var(--must);font-weight:600;font-size:.92rem}
 input[aria-invalid="true"],select[aria-invalid="true"]{border-color:var(--must)}
 .alert:focus{outline:2px solid var(--ink);outline-offset:2px}

@@ -3,7 +3,7 @@
 <% if (msg) { %><p class="alert ok" role="status"><%= msg %></p><% } %>
 
 <form method="post" action="/admin/invite" class="form panel">
-  <label>Site invite code <input name="invite" value="<%= invite %>" required minlength="12" maxlength="60"><span class="hint">New people need this to create an account.</span></label>
+  <label>Site invite code <input name="invite" value="<%= invite %>" required minlength="<%= INVITE_MIN %>" maxlength="60"><span class="hint">New people need this to create an account. At least <%= INVITE_MIN %> characters.</span></label>
   <button class="btn small">Update invite code</button>
 </form>
 

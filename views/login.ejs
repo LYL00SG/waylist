@@ -3,8 +3,9 @@
 <h1>Log in</h1>
 <form method="post" action="/login" class="form panel">
   <input type="hidden" name="next" value="<%= next %>">
-  <label>Username <input name="username" value="<%= form.username || '' %>" required autocomplete="username" <%- error ? '' : 'autofocus' %><%- fa(field, 'username') %>><%- include('_fielderr', {n: 'username'}) %></label>
-  <label>Password <input name="password" type="password" required autocomplete="current-password"<%- fa(field, 'password') %>><%- include('_fielderr', {n: 'password'}) %></label>
+  <%# one message covers both fields (it does not say which is wrong), so they point at the alert instead of repeating it %>
+  <label>Username <input name="username" value="<%= form.username || '' %>" required autocomplete="username" <%- error ? '' : 'autofocus' %><%- fa(field, 'username', 'form-error') %>></label>
+  <label>Password <input name="password" type="password" required autocomplete="current-password"<%- fa(field, 'password', 'form-error') %>></label>
   <button class="btn">Log in</button>
 </form>
 <p>New here? <a href="/register<%= next && next !== '/' ? '?next=' + encodeURIComponent(next) : '' %>">Create an account</a> with the site invite code.</p>

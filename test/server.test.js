@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
+const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
@@ -144,22 +145,124 @@ test('invite codes need 12+ characters when set; shorter stored codes still work
   assert.ok(sid(reg));
 }));
 
-test('failed logins are throttled per username across IPs', () => withServer({ NODE_ENV: 'production', SETUP_TOKEN: 't' }, async (srv) => {
+test('one client cannot lock another person out of login', () => withServer({ NODE_ENV: 'production', SETUP_TOKEN: 't' }, async (srv) => {
   assert.equal((await setup(srv, { token: 't' })).status, 302);
-  const attempt = (n, password) => post(srv.base, '/login', { username: 'Admin', password },
-    { Origin: srv.base, 'X-Forwarded-For': '10.1.0.' + n });
-  for (let i = 1; i <= 10; i++) assert.equal((await attempt(i, 'wrong-password')).status, 401);
-  assert.equal((await attempt(11, PASSWORD)).status, 429, 'fresh IP, right password, still locked');
-  assert.equal((await post(srv.base, '/login', { username: 'someone-else', password: 'x' },
-    { Origin: srv.base, 'X-Forwarded-For': '10.1.0.12' })).status, 401, 'other usernames unaffected');
+  const attempt = (ip, password, username = 'Admin') => post(srv.base, '/login', { username, password },
+    { Origin: srv.base, 'X-Forwarded-For': ip });
+  for (let i = 0; i < 10; i++) assert.equal((await attempt('10.1.0.1', 'wrong-password')).status, 401);
+  assert.equal((await attempt('10.1.0.1', 'wrong-password')).status, 429, 'the attacker IP itself is throttled');
+  assert.equal((await attempt('10.1.0.2', PASSWORD)).status, 302, 'the real owner, from another IP, can still log in');
 }));
 
-test('failed invite codes are throttled globally across IPs', () => withServer({ NODE_ENV: 'production', SETUP_TOKEN: 't' }, async (srv) => {
+test('guessing one username across many IPs is capped', () => withServer({ NODE_ENV: 'production', SETUP_TOKEN: 't' }, async (srv) => {
+  assert.equal((await setup(srv, { token: 't' })).status, 302);
+  const attempt = (n, password) => post(srv.base, '/login', { username: 'admin', password },
+    { Origin: srv.base, 'X-Forwarded-For': '10.3.' + Math.floor(n / 250) + '.' + (n % 250) });
+  for (let batch = 0; batch < 10; batch++) {
+    const res = await Promise.all(Array.from({ length: 10 }, (_, i) => attempt(batch * 10 + i, 'wrong-password')));
+    res.forEach((r) => assert.equal(r.status, 401));
+  }
+  assert.equal((await attempt(500, PASSWORD)).status, 429, '100 failures from 100 IPs lock the name even for a fresh IP');
+}));
+
+test('bad invite guesses across IPs cannot block sign-ups with a long invite code', () => withServer({ NODE_ENV: 'production', SETUP_TOKEN: 't' }, async (srv) => {
   assert.equal((await setup(srv, { token: 't' })).status, 302);
   const register = (n, invite) => post(srv.base, '/register', { username: 'guest' + n, password: PASSWORD, invite },
     { Origin: srv.base, 'X-Forwarded-For': '10.2.0.' + n });
+  for (let i = 1; i <= 60; i++) assert.equal((await register(i, 'wrong')).status, 403);
+  assert.equal((await register(61, INVITE)).status, 302, 'the right code still works');
+}));
+
+test('a short legacy invite code is still capped across IPs', () => withServer({ NODE_ENV: 'production', SETUP_TOKEN: 't' }, async (srv) => {
+  assert.equal((await setup(srv, { token: 't' })).status, 302);
+  const db = new DatabaseSync(path.join(srv.dir, 'app.db'));
+  db.prepare("UPDATE settings SET value = 'abcd' WHERE key = 'invite_code'").run();
+  db.close();
+  const register = (n, invite) => post(srv.base, '/register', { username: 'guest' + n, password: PASSWORD, invite },
+    { Origin: srv.base, 'X-Forwarded-For': '10.4.0.' + n });
   for (let i = 1; i <= 50; i++) assert.equal((await register(i, 'wrong')).status, 403);
-  assert.equal((await register(51, INVITE)).status, 429);
+  assert.equal((await register(51, 'abcd')).status, 429);
+}));
+
+// a request with an explicit Host header (fetch cannot set one)
+const rawRequest = (base, urlPath, headers = {}) => new Promise((resolve, reject) => {
+  const u = new URL(base);
+  http.get({ host: u.hostname, port: u.port, path: urlPath, headers }, (res) => {
+    let body = '';
+    res.on('data', (d) => { body += d; });
+    res.on('end', () => resolve({ status: res.statusCode, body }));
+  }).on('error', reject);
+});
+
+test('setup is refused when it arrives through a proxy or tunnel', () => withServer({}, async (srv) => {
+  const viaProxy = await fetch(srv.base + '/setup', { headers: { 'X-Forwarded-For': '203.0.113.9' } });
+  assert.equal(viaProxy.status, 403);
+  assert.match(await viaProxy.text(), /proxy or tunnel/);
+  const posted = await post(srv.base, '/setup', { username: 'admin', password: PASSWORD, invite: INVITE }, { Origin: srv.base, 'X-Forwarded-For': '203.0.113.9' });
+  assert.equal(posted.status, 403);
+  const publicHost = await rawRequest(srv.base, '/setup', { Host: 'waylist.example.com' });
+  assert.equal(publicHost.status, 403, 'a public Host header means it is not a direct local request');
+  assert.equal((await fetch(srv.base + '/setup')).status, 200, 'a direct local request still works');
+}));
+
+test('SETUP_TOKEN is enforced outside production too, and lets setup through a proxy', () => withServer({ SETUP_TOKEN: 'launch-token-1' }, async (srv) => {
+  const page = await fetch(srv.base + '/setup', { headers: { 'X-Forwarded-For': '203.0.113.9' } });
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /name="token"/);
+  const headers = { Origin: srv.base, 'X-Forwarded-For': '203.0.113.9' };
+  assert.equal((await post(srv.base, '/setup', { username: 'admin', password: PASSWORD, invite: INVITE }, headers)).status, 403, 'no token');
+  const ok = await post(srv.base, '/setup', { username: 'admin', password: PASSWORD, invite: INVITE, token: 'launch-token-1' }, headers);
+  assert.equal(ok.status, 302);
+  assert.ok(sid(ok));
+}));
+
+test('CSRF check uses X-Forwarded-Host in production only', async () => {
+  const creds = { username: 'admin', password: PASSWORD };
+  await withServer({ NODE_ENV: 'production', SETUP_TOKEN: 't' }, async (srv) => {
+    assert.equal((await setup(srv, { token: 't' })).status, 302);
+    const publicOrigin = 'https://waylist.example.com';
+    assert.equal((await post(srv.base, '/login', creds, { Origin: publicOrigin })).status, 403, 'proxy rewrote Host, no forwarded host');
+    assert.equal((await post(srv.base, '/login', creds, { Origin: publicOrigin, 'X-Forwarded-Host': 'waylist.example.com' })).status, 302);
+    assert.equal((await post(srv.base, '/login', creds, { Origin: 'https://evil.example', 'X-Forwarded-Host': 'waylist.example.com' })).status, 403);
+  });
+  await withServer({}, async (srv) => {
+    assert.equal((await setup(srv)).status, 302);
+    assert.equal((await post(srv.base, '/login', creds, { Origin: 'https://waylist.example.com', 'X-Forwarded-Host': 'waylist.example.com' })).status, 403,
+      'outside production the header is not trusted');
+  });
+});
+
+test('an oversized request gets the normal error page, not a crash with a stack trace', () => withServer({}, async (srv) => {
+  assert.equal((await setup(srv)).status, 302);
+  const res = await post(srv.base, '/login', { username: 'admin', password: 'x'.repeat(120 * 1024) });
+  const html = await res.text();
+  assert.equal(res.status, 413);
+  assert.match(html, /That request was too large/);
+  assert.match(html, /<title>[^<]*Waylist<\/title>/, 'rendered with the site layout');
+  assert.doesNotMatch(html, /ReferenceError|node_modules|\.js:\d+/);
+  assert.ok(srv.alive());
+}));
+
+test('form errors flag the right input without repeating the message', () => withServer({}, async (srv) => {
+  const bad = await setup(srv, { invite: 'short' });
+  let html = await bad.text();
+  assert.equal(bad.status, 400);
+  assert.match(html, /name="invite"[^>]*aria-invalid="true"[^>]*aria-describedby="err-invite"/);
+  assert.match(html, /minlength="12"/, 'minlength comes from the server constant');
+  assert.match(html, /class="field-error" id="err-invite" aria-hidden="true"/, 'inline text is kept out of the field name');
+  const badUser = await post(srv.base, '/setup', { username: 'a', password: PASSWORD, invite: INVITE });
+  assert.match(await badUser.text(), /name="username"[^>]*aria-invalid="true"/);
+  const badPass = await post(srv.base, '/setup', { username: 'admin', password: 'short', invite: INVITE });
+  assert.match(await badPass.text(), /name="password"[^>]*aria-invalid="true"/);
+
+  assert.equal((await setup(srv)).status, 302);
+  const login = await post(srv.base, '/login', { username: 'admin', password: 'wrong-password' });
+  html = await login.text();
+  assert.equal(login.status, 401);
+  assert.match(html, /name="username"[^>]*aria-invalid="true"[^>]*aria-describedby="form-error"/);
+  assert.match(html, /name="password"[^>]*aria-invalid="true"[^>]*aria-describedby="form-error"/);
+  assert.doesNotMatch(html, /class="field-error"/, 'login does not repeat the message under each field');
+  assert.match(html, /id="form-error"/);
 }));
 
 test('smoke: setup, register, login, create group, add place', () => withServer({}, async (srv) => {
