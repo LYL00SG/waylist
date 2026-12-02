@@ -216,6 +216,22 @@ function placeCtx(req, res) {
   return ctx ? { ...ctx, place } : null;
 }
 
+// Same member-only rule as memberCtx, for routes addressed by place id.
+function placeMemberCtx(req, res) {
+  const ctx = placeCtx(req, res);
+  if (!ctx) return null;
+  if (!ctx.isMember) { res.status(403).render('error', { message: 'Join this group to do that.' }); return null; }
+  return ctx;
+}
+
+// Drop a member and their "want" marks for places in that group.
+function removeMember(groupId, userId) {
+  db.transaction(() => {
+    db.prepare('DELETE FROM group_members WHERE group_id = ? AND user_id = ?').run(groupId, userId);
+    db.prepare('DELETE FROM wants WHERE user_id = ? AND place_id IN (SELECT id FROM places WHERE group_id = ?)').run(userId, groupId);
+  });
+}
+
 const canEditPlace = (user, ctx, place) => ctx.isOwner || place.user_id === user.id;
 
 function parseCities(raw) {
@@ -531,10 +547,7 @@ app.post('/groups/:id/members/:uid/remove', requireLogin, (req, res) => {
   if (!ctx) return;
   const uid = Number(req.params.uid);
   if (uid === ctx.g.owner_id) return res.redirect(`/groups/${ctx.g.id}/settings?msg=The+owner+cannot+be+removed.+Transfer+ownership+first`);
-  db.transaction(() => {
-    db.prepare('DELETE FROM group_members WHERE group_id = ? AND user_id = ?').run(ctx.g.id, uid);
-    db.prepare('DELETE FROM wants WHERE user_id = ? AND place_id IN (SELECT id FROM places WHERE group_id = ?)').run(uid, ctx.g.id);
-  });
+  removeMember(ctx.g.id, uid);
   res.redirect(`/groups/${ctx.g.id}/settings?msg=Member+removed`);
 });
 
@@ -544,10 +557,7 @@ app.post('/groups/:id/leave', requireLogin, (req, res) => {
   if (ctx.g.owner_id === req.user.id) {
     return res.status(400).render('error', { message: 'You own this group. Transfer ownership to another member in the group settings, or delete the group.' });
   }
-  db.transaction(() => {
-    db.prepare('DELETE FROM group_members WHERE group_id = ? AND user_id = ?').run(ctx.g.id, req.user.id);
-    db.prepare('DELETE FROM wants WHERE user_id = ? AND place_id IN (SELECT id FROM places WHERE group_id = ?)').run(req.user.id, ctx.g.id);
-  });
+  removeMember(ctx.g.id, req.user.id);
   res.redirect('/');
 });
 
@@ -643,9 +653,8 @@ app.post('/places/:pid/delete', requireLogin, (req, res) => {
 
 // "I want to go": per-member interest. Returns JSON for fetch(), redirects otherwise.
 app.post('/places/:pid/want', requireLogin, (req, res) => {
-  const ctx = placeCtx(req, res);
+  const ctx = placeMemberCtx(req, res);
   if (!ctx) return;
-  if (!ctx.isMember) return res.status(403).render('error', { message: 'Join this group to do that.' });
   const del = db.prepare('DELETE FROM wants WHERE user_id = ? AND place_id = ?').run(req.user.id, ctx.place.id);
   if (!del.changes) db.prepare('INSERT INTO wants (user_id,place_id) VALUES (?,?)').run(req.user.id, ctx.place.id);
   if (!wantsJson(req)) return res.redirect(safeBack(req, '/groups/' + ctx.g.id));
@@ -655,9 +664,8 @@ app.post('/places/:pid/want', requireLogin, (req, res) => {
 
 // Visited is one shared value per place, so any member can flip it on the trip.
 app.post('/places/:pid/visited', requireLogin, (req, res) => {
-  const ctx = placeCtx(req, res);
+  const ctx = placeMemberCtx(req, res);
   if (!ctx) return;
-  if (!ctx.isMember) return res.status(403).render('error', { message: 'Join this group to do that.' });
   const next = ctx.place.status === 'visited' ? 'want' : 'visited';
   db.prepare('UPDATE places SET status = ?, rating = CASE WHEN ? = \'visited\' THEN rating ELSE NULL END WHERE id = ?').run(next, next, ctx.place.id);
   if (!wantsJson(req)) return res.redirect(safeBack(req, '/groups/' + ctx.g.id));
