@@ -2,6 +2,8 @@
 
 Plan trips with friends. Create a travel group (country, cities, dates), share its join link, and everyone adds sights and restaurants with a priority. Express + built-in SQLite (`node:sqlite`), server-rendered, no build step. Needs Node 22.5+ (24 recommended).
 
+[Watch the 90-second demo](demo/waylist-demo.mp4) (phone layout, 9:16).
+
 ## Run locally
 
     npm install
