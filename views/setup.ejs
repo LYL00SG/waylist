@@ -3,10 +3,10 @@
 <h1>Set up Waylist</h1>
 <p>Create the admin account and choose the site invite code your friends need to sign up.</p>
 <form method="post" action="/setup" class="form panel">
-  <% if (needToken) { %><label>Setup token <input name="token" type="password" required autocomplete="off"><span class="hint">The SETUP_TOKEN set on the server.</span></label><% } %>
-  <label>Admin username <input name="username" value="<%= form.username || '' %>" required minlength="3" maxlength="30" autocomplete="username"></label>
-  <label>Admin password <input name="password" type="password" required minlength="8" autocomplete="new-password"><span class="hint">At least 8 characters.</span></label>
-  <label>Site invite code <input name="invite" value="<%= form.invite || '' %>" required minlength="12" maxlength="60" autocomplete="off"><span class="hint">At least 12 characters.</span></label>
+  <% if (needToken) { %><label>Setup token <input name="token" type="password" required autocomplete="off"<%- fa(field, 'token') %>><%- include('_fielderr', {n: 'token'}) %><span class="hint">The SETUP_TOKEN set on the server.</span></label><% } %>
+  <label>Admin username <input name="username" value="<%= form.username || '' %>" required minlength="3" maxlength="30" autocomplete="username"<%- fa(field, 'username') %>><%- include('_fielderr', {n: 'username'}) %></label>
+  <label>Admin password <input name="password" type="password" required minlength="8" autocomplete="new-password"<%- fa(field, 'password') %>><%- include('_fielderr', {n: 'password'}) %><span class="hint">At least 8 characters.</span></label>
+  <label>Site invite code <input name="invite" value="<%= form.invite || '' %>" required minlength="12" maxlength="60" autocomplete="off"<%- fa(field, 'invite') %>><%- include('_fielderr', {n: 'invite'}) %><span class="hint">At least 12 characters.</span></label>
   <button class="btn">Create admin account</button>
 </form>
 </section>

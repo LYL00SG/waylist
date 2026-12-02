@@ -19,8 +19,6 @@ document.addEventListener('submit', async (e) => {
     if (kind === 'want') {
       say(data.i_want ? `You want to go to ${name}` : `You no longer want to go to ${name}`);
       btn.setAttribute('aria-pressed', data.i_want);
-      btn.classList.toggle('ghost', !data.i_want);
-      btn.querySelector('.want-label').textContent = data.i_want ? 'You want to go' : 'I want to go';
       btn.querySelector('.want-count').textContent = data.want_count;
       const w = place.querySelector('.wanters');
       w.querySelector('.names').textContent = data.wanters;
@@ -29,7 +27,6 @@ document.addEventListener('submit', async (e) => {
       const visited = data.status === 'visited';
       say(visited ? `${name} marked visited` : `${name} marked not visited`);
       btn.setAttribute('aria-pressed', visited);
-      btn.textContent = visited ? 'Visited' : 'Mark visited';
       place.classList.toggle('is-visited', visited);
       const tags = place.querySelector('.tags');
       tags.querySelector('.tag.done')?.remove();
@@ -46,6 +43,9 @@ document.addEventListener('submit', async (e) => {
     btn.disabled = false;
   }
 });
+
+// Server-rendered form error: move focus to the alert so it is announced
+document.getElementById('form-error')?.focus();
 
 // Copy buttons
 document.addEventListener('click', async (e) => {

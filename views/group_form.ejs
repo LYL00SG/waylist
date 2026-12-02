@@ -8,15 +8,15 @@
 <% if (typeof msg !== 'undefined' && msg) { %><p class="alert ok" role="status"><%= msg %></p><% } %>
 
 <form method="post" action="<%= action %>" class="form cols panel">
-  <label>Group name <input name="name" value="<%= f.name || '' %>" required maxlength="80" placeholder="Japan, April 2027"></label>
-  <label>Country <input name="country" value="<%= f.country || '' %>" required maxlength="60" placeholder="Japan"></label>
+  <label>Group name <input name="name" value="<%= f.name || '' %>" required maxlength="80" placeholder="Japan, April 2027"<%- fa(field, 'name') %>><%- include('_fielderr', {n: 'name'}) %></label>
+  <label>Country <input name="country" value="<%= f.country || '' %>" required maxlength="60" placeholder="Japan"<%- fa(field, 'country') %>><%- include('_fielderr', {n: 'country'}) %></label>
   <label class="span2">Cities, one per line in route order
     <textarea name="cities" rows="5" placeholder="Tokyo&#10;Kyoto&#10;Osaka"><%= (f.cities || []).join('\n') %></textarea>
     <span class="hint">Each city becomes a stop on the group page. Removing a city never deletes places: they move to Other.</span>
   </label>
   <div class="row">
-    <label>Start date <input type="date" name="start_date" value="<%= f.start_date || '' %>"></label>
-    <label>End date <input type="date" name="end_date" value="<%= f.end_date || '' %>"></label>
+    <label>Start date <input type="date" name="start_date" value="<%= f.start_date || '' %>"<%- fa(field, 'start_date') %>><%- include('_fielderr', {n: 'start_date'}) %></label>
+    <label>End date <input type="date" name="end_date" value="<%= f.end_date || '' %>"<%- fa(field, 'end_date') %>><%- include('_fielderr', {n: 'end_date'}) %></label>
   </div>
   <label class="span2">Description <textarea name="description" rows="3" maxlength="500" placeholder="Optional"><%= f.description || '' %></textarea></label>
   <fieldset class="swatches">
